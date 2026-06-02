@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RDR2 Metal Detector Locations - Lokal</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #111827; color: #f9fafb; }
+    .app { display:flex; height:100vh; overflow:hidden; }
+    .sidebar {
+      width: 340px; background: #111827; border-right: 1px solid #263041; padding: 20px; overflow-y:auto; height:100vh; flex-shrink:0;
+      transform: translateX(-100%); transition: transform 0.3s;
+    }
+    .sidebar.open { transform: translateX(0); }
+    .map-area { flex: 1; position: relative; }
+    #map { width: 100%; height: 100vh; background: #000; }
+    .panel { background: #1f2937; border: 1px solid #374151; border-radius: 16px; padding: 14px; margin-top: 14px; }
+    button {
+      border: none; border-radius: 12px; padding: 10px 14px; font-size: 14px; cursor: pointer;
+      background: #2563eb; color: white;
+    }
+    button.secondary { background: #374151; }
+    button.danger { background: #dc2626; }
+    input, textarea {
+      width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid #4b5563;
+      background: #0f172a; color: #f9fafb; margin-bottom: 8px;
+    }
+    .marker-item {
+      padding: 12px; margin-bottom: 8px; background: #1f2937; border-radius: 12px; cursor: pointer;
+    }
+    .marker-item:hover { background: #374151; }
+  
+#coords{
+ position:absolute;
+ bottom:15px;
+ left:15px;
+ z-index:1000;
+ background:rgba(17,24,39,.9);
+ border:1px solid #374151;
+ border-radius:10px;
+ padding:8px 12px;
+ font-size:14px;
+}
+</style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <h1>RDR2 Metal Detector Map</h1>
+
+      <div class="panel" id="editorPanel">
+        <h2>Marker bearbeiten</h2>
+        <label>Name</label>
+        <input id="markerName" placeholder="z.B. Goldbarren" />
+        <label>Beschreibung</label>
+        <textarea id="markerDescription" placeholder="Optional..."></textarea>
+        <label>X</label>
+        <input id="markerX" type="number" step="0.01" />
+        <label>Y</label>
+        <input id="markerY" type="number" step="0.01" />
+        <label>Kategorie</label>
+        <input id="markerCategory" placeholder="Fundort" />
+        <div style="margin-top:12px">
+          <button id="saveMarkerBtn">Speichern</button>
+          <button id="deleteMarkerBtn" class="danger">Löschen</button>
+          <button id="newMarkerBtn" class="secondary">Neu</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <button id="exportBtn">Export</button>
+        <input type="file" id="importFile" />
+        <input id="searchBox" placeholder="Suchen..." />
+        <h2>Alle Marker (<span id="count">0</span>)</h2>
+        <div id="markerList"></div>
+      </div>
+    </aside>
+
+    <main class="map-area">
+      <div id="map"></div><div id="coords" style="position:absolute;bottom:10px;left:10px;background:#111827;padding:8px;border-radius:8px;z-index:999">X:0 Y:0</div>
+    </main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    let map, markersLayer; let leafletMarkers={};
+    let markers = JSON.parse(localStorage.getItem('rdr2_markers')) || [];
+    let selectedMarkerId = null;
+    let isAdminMode = true;
+
+    const DEFAULT_IMAGE_URL = "./rdr2-map.webp"; // Lege das Bild in denselben Ordner
+
+    function saveToLocalStorage() {
+      localStorage.setItem('rdr2_markers', JSON.stringify(markers));
+    }
+
+    function markerToLatLng(marker) {
+      return [1000 - (Number(marker.y) * 10), Number(marker.x) * 16];
+    }
+
+    function renderMarkers() {
+      markersLayer.clearLayers();
+      leafletMarkers={};
+      document.getElementById("markerList").innerHTML = "";
+      const search=(document.getElementById("searchBox")?.value||'').toLowerCase();
+      const filtered=markers.filter(m=>m.title.toLowerCase().includes(search));
+      document.getElementById("count").textContent = filtered.length;
+
+      filtered.forEach(marker => {
+        const latlng = markerToLatLng(marker);
+        const leafletMarker = L.marker(latlng, {
+          icon: L.divIcon({
+            className: "", 
+            html: `<div style="width:18px;height:18px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:${marker.category==='Gold'?'#facc15':marker.category==='Silber'?'#9ca3af':'#dc2626'};border:2px solid white;"></div>`,
+            iconSize: [18, 18],
+            iconAnchor: [9, 18]
+          })
+        ,draggable:isAdminMode}).addTo(markersLayer);
+        leafletMarkers[marker.id]=leafletMarker;
+        leafletMarker.on('dragend',()=>{
+          const p=leafletMarker.getLatLng();
+          marker.x=parseFloat((p.lng/16).toFixed(2));
+          marker.y=parseFloat(((1000-p.lat)/10).toFixed(2));
+          saveToLocalStorage(); renderMarkers();
+        });
+
+        leafletMarker.bindPopup(`<b>${marker.title}</b><br>${marker.description || ""}`);
+
+        // Marker List
+        const div = document.createElement("div");
+        div.className = "marker-item";
+        div.innerHTML = `<b>${marker.title}</b><br>X: ${marker.x} | Y: ${marker.y}`;
+        div.onclick = () => {selectMarker(marker.id); map.flyTo(latlng,2);};
+        document.getElementById("markerList").appendChild(div);
+      });
+    }
+
+    function selectMarker(id) {
+      selectedMarkerId = id;
+      const marker = markers.find(m => m.id === id);
+      if (!marker) return;
+
+      document.getElementById("markerName").value = marker.title;
+      document.getElementById("markerDescription").value = marker.description || "";
+      document.getElementById("markerX").value = marker.x;
+      document.getElementById("markerY").value = marker.y;
+      document.getElementById("markerCategory").value = marker.category||"Fundort";
+    }
+
+    function initMap() {
+      map = L.map("map", { crs: L.CRS.Simple, minZoom: -1.5, maxZoom: 4 });
+      const bounds = [[0, 0], [1000, 1600]];
+      L.imageOverlay(DEFAULT_IMAGE_URL, bounds).addTo(map);
+      map.fitBounds(bounds);
+
+      markersLayer = L.layerGroup().addTo(map);
+
+      map.on("mousemove",(e)=>{document.getElementById("coords").textContent=`X:${(e.latlng.lng/16).toFixed(2)} Y:${((1000-e.latlng.lat)/10).toFixed(2)}`});
+      map.on("contextmenu", (e) => {
+        if (!isAdminMode) return;
+        const x = (e.latlng.lng / 16).toFixed(2);
+        const y = ((1000 - e.latlng.lat) / 10).toFixed(2);
+
+        document.getElementById("markerX").value = x;
+        document.getElementById("markerY").value = y;
+        document.getElementById("markerName").focus();
+      });
+
+      renderMarkers();
+    }
+
+    // Event Listeners
+    document.getElementById("saveMarkerBtn").addEventListener("click", () => {
+      const title = document.getElementById("markerName").value.trim();
+      if (!title) return alert("Name eingeben!");
+
+      const payload = {
+        id: selectedMarkerId || Date.now(),
+        title: title,
+        description: document.getElementById("markerDescription").value.trim(),
+        category: document.getElementById("markerCategory").value.trim() || "Fundort",
+        x: parseFloat(document.getElementById("markerX").value),
+        y: parseFloat(document.getElementById("markerY").value)
+      };
+
+      if (selectedMarkerId) {
+        const index = markers.findIndex(m => m.id === selectedMarkerId);
+        markers[index] = payload;
+      } else {
+        markers.push(payload);
+      }
+
+      saveToLocalStorage();
+      renderMarkers();
+      alert("Marker gespeichert!");
+    });
+
+    document.getElementById("deleteMarkerBtn").addEventListener("click", () => {
+      if (!selectedMarkerId) return;
+      if (confirm("Marker wirklich löschen?")) {
+        markers = markers.filter(m => m.id !== selectedMarkerId);
+        saveToLocalStorage();
+        renderMarkers();
+        selectedMarkerId = null;
+      }
+    });
+
+    document.getElementById("newMarkerBtn").addEventListener("click", () => {
+      selectedMarkerId = null;
+      document.getElementById("markerName").value = "";
+      document.getElementById("markerDescription").value = "";
+      document.getElementById("markerX").value = "";
+      document.getElementById("markerY").value = "";
+    });
+
+    document.getElementById("toggleAdminBtn").addEventListener("click", () => {
+      isAdminMode = !isAdminMode;
+      alert(isAdminMode ? "Admin-Modus aktiviert" : "Admin-Modus deaktiviert");
+    });
+
+    // Start
+    window.onload = () => {
+      initMap();
+      document.getElementById("sidebar").classList.add("open");
+    };
+  </script>
+</body>
+</html>
+<script>
+document.addEventListener('DOMContentLoaded',()=>{
+ const sb=document.getElementById('searchBox'); if(sb) sb.addEventListener('input',renderMarkers);
+ document.getElementById('exportBtn')?.addEventListener('click',()=>{
+  const blob=new Blob([JSON.stringify(markers,null,2)],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='markers.json'; a.click();
+ });
+ document.getElementById('importFile')?.addEventListener('change',(e)=>{
+  const f=e.target.files[0]; if(!f) return;
+  const r=new FileReader();
+  r.onload=()=>{ try{ markers=JSON.parse(r.result); saveToLocalStorage(); renderMarkers(); }catch{} };
+  r.readAsText(f);
+ });
+});
+</script>
